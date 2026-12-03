@@ -1,19 +1,18 @@
 // ---------------------------------------------------------------------------
 // Everything is synthesised; there are no audio files.
 //
-// The room tone is a Shepard-Risset glissando: octave-spaced partials that
-// seem to rise forever without getting anywhere, the acoustic cousin of a
-// staircase that climbs back to its own foot. Each gravity has its own key.
+// The only continuous sounds are noise: a bed of quiet air, and the waterfall
+// when it is near. Everything else is the sound of something happening. Bells
+// and chimes are pitched in the key of the gravity you are standing in.
 // ---------------------------------------------------------------------------
 
-const KEYS = [98.0, 73.42, 87.31]; // root per gravity (X, Y, Z): G2, D2, F2
+const KEYS = [98.0, 73.42, 87.31]; // bell root per gravity (X, Y, Z): G2, D2, F2
 
 export class Sound {
   constructor() {
     this.ctx = null;
     this.muted = false;
     this.key = 1;
-    this.phase = 0;
   }
 
   // `given` lets a test render the same sound graph offline.
@@ -54,34 +53,6 @@ export class Sound {
     this.dry = ctx.createGain();
     this.dry.connect(master);
     this.dry.connect(wet);
-
-    // endless staircase drone
-    const pad = (this.pad = ctx.createGain());
-    pad.gain.value = 0.16;
-    const padLp = ctx.createBiquadFilter();
-    padLp.type = 'lowpass';
-    padLp.frequency.value = 900;
-    pad.connect(padLp);
-    padLp.connect(master);
-    padLp.connect(wet);
-    this.partials = [];
-    const N = 6;
-    for (let i = 0; i < N; i++) {
-      for (const [ratio, level] of [
-        [1, 1],
-        [1.4983, 0.5],
-      ]) {
-        const o = ctx.createOscillator();
-        o.type = 'sine';
-        const g = ctx.createGain();
-        g.gain.value = 0;
-        o.connect(g).connect(pad);
-        o.start();
-        this.partials.push({ o, g, i, ratio, level });
-      }
-    }
-    this.N = N;
-    this.root = KEYS[1];
 
     // air
     const len = ctx.sampleRate * 3;
@@ -148,22 +119,10 @@ export class Sound {
     else this.ctx.resume();
   }
 
-  update(dt, outdoors, fall = 0) {
+  update(outdoors, fall = 0) {
     if (!this.ctx) return;
     const ctx = this.ctx;
     this.fallG.gain.setTargetAtTime(0.42 * fall, ctx.currentTime, 0.25);
-    this.phase = (this.phase + dt / 46) % this.N;
-    const target = KEYS[this.key];
-    this.root += (target - this.root) * (1 - Math.exp(-dt * 1.2));
-    const N = this.N;
-    for (const p of this.partials) {
-      const x = ((p.i + this.phase) / N) % 1; // 0..1 across the stack; wraps only where it is silent
-      const f = this.root * 0.5 * Math.pow(2, x * N) * p.ratio;
-      const w = Math.pow(Math.sin(Math.PI * x), 2.2);
-      p.o.frequency.setTargetAtTime(f, ctx.currentTime, 0.05);
-      p.g.gain.setTargetAtTime(w * p.level * 0.5, ctx.currentTime, 0.1);
-    }
-    this.pad.gain.setTargetAtTime(outdoors ? 0.07 : 0.16, ctx.currentTime, 0.6);
     this.airG.gain.setTargetAtTime(outdoors ? 0.3 : 0.11, ctx.currentTime, 0.6);
     this.airF.frequency.setTargetAtTime(outdoors ? 900 : 320, ctx.currentTime, 0.6);
   }

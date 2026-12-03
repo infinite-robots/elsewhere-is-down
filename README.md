@@ -143,7 +143,7 @@ src/player.js           walker: axis-aligned collision, step-up, gravity quarter
 src/materials.js        lithograph surface shader (hatching anchored to surfaces)
 src/post.js             print pass: ink contours, crayon grain, paper
 src/figures.js          the faceless inhabitants (foot planting, two-bone legs) and the curios
-src/audio.js            synthesised sound (Shepard-tone room, footsteps, falling water, bells)
+src/audio.js            synthesised sound (footsteps, falling water, bells, the door)
 vendor/                 three.js r170 (MIT), the only dependency
 ```
 

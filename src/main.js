@@ -1057,7 +1057,7 @@ function simulate(dt) {
     fall = (open * 1.0) / (1 + (d * d) / 30);
     if (d > 45) fall = 0;
   }
-  sound.update(dt, isOutdoors(), fall);
+  sound.update(isOutdoors(), fall);
   updateCaption(dt);
   updateHud();
 
