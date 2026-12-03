@@ -9,7 +9,8 @@ import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
 import { startServer } from './dev-server.mjs';
 
-const TIMEOUT = 30_000;
+// Generous: on a CI runner without a GPU the first frame takes about 15 seconds.
+const TIMEOUT = 90_000;
 const problems = [];
 const check = (ok, message) => {
   if (!ok) problems.push(message);
