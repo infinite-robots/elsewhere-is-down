@@ -434,18 +434,29 @@ function adapt(rawMs) {
 // views
 // ---------------------------------------------------------------------------
 const extCenter = new THREE.Vector3(15.5, 4.6, 4.2);
+const TITLE = { x: -0.082, y: -0.03, w: 0.357, h: 0.24 };
 function exteriorCamera(t) {
   const sway = Math.sin(t * 0.11) * 0.16;
   const lift = Math.sin(t * 0.073 + 1.3) * 0.05;
   const dir = new THREE.Vector3(1, 0.86 + lift, 1).normalize();
   dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), sway);
   const aspect = camera.aspect;
-  camera.fov = aspect > 1.3 ? 25 : 25 * Math.min(2.4, 1.3 / aspect);
   camera.near = 30;
   camera.far = 280;
   camera.position.copy(extCenter).addScaledVector(dir, 118);
   camera.up.set(0, 1, 0);
   camera.lookAt(extCenter);
+  if (game.state === 'title') {
+    // The title page is composed round its own middle: the building from the
+    // foot of its gardens to partway up the tall one, full width, with a little
+    // paper at the sides. TITLE is that box as this camera sees it, in units of
+    // distance: its middle, and half its width and height.
+    camera.translateX(TITLE.x * 118);
+    camera.translateY(TITLE.y * 118);
+    camera.fov = 2 * THREE.MathUtils.radToDeg(Math.atan(Math.max(TITLE.h, TITLE.w / aspect) / 0.94));
+  } else {
+    camera.fov = aspect > 1.3 ? 25 : 25 * Math.min(2.4, 1.3 / aspect);
+  }
   camera.updateProjectionMatrix();
 }
 function interiorCamera() {
@@ -463,6 +474,9 @@ function setStepBack(on) {
   meshes.high.visible = !on;
   inside.forEach((m) => (m.visible = !on));
   door.group.visible = !on;
+  // From out here the margin's guide lines are a fraction of a pixel wide and
+  // would only flicker; they belong to the walk past the door.
+  meshes.margin.visible = !on;
   bars.forEach((b) => (b.holder.visible = !b.found && (!on || b.room === 'waterfall')));
   hatchUniforms.uAerial.value = on ? 0 : 1;
   printer.material.uniforms.uAerial.value = on ? 0 : 1;
