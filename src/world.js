@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { Geo, FIN, permPoint, basisFrom, archSpandrelGeometry, rectMinus } from './geom.js';
+import { Geo, FIN, permPoint, basisFrom, archSpandrelGeometry, rectMinus, tribarPieces, plateGeometry } from './geom.js';
+import { buildRooms } from './rooms.js';
 
 // ---------------------------------------------------------------------------
 // The house. A cube hall of side L whose three "floor" faces are the planes
@@ -7,6 +8,10 @@ import { Geo, FIN, permPoint, basisFrom, archSpandrelGeometry, rectMinus } from 
 // and a wall for the other two. Everything below is written for the walker
 // whose up is +Y, then stamped three times through the rotation
 // (x,y,z) -> (z,x,y), so each gravity gets the same bones with its own garden.
+//
+// Each floor also has one marked door, low in its far wall, to a room built
+// around an illusion (rooms.js). Each of those rooms holds one bar of the
+// triangle that unlocks the way out, the great door under the first gallery.
 // ---------------------------------------------------------------------------
 
 export const L = 20;
@@ -23,6 +28,14 @@ export function buildWorld() {
     figures: [],
     curios: [],
     belvederes: [],
+    warps: [], // volumes that move the walker between identical copies of a place
+    pieces: [], // the three bars of the triangle
+    indoor: [], // boxes where the open air cannot be heard
+    marks: {}, // named boxes the game reacts to
+    exit: null,
+    ames: null,
+    wheel: null,
+    fall: null,
     geo: {
       inner: new Geo(), // casts and receives shadow
       shell: new Geo(), // the three floors: receive only
@@ -31,9 +44,19 @@ export function buildWorld() {
       high: new Geo(), // studies and overlooks hanging off the outside
       decal: new Geo(), // carpets
       fine: new Geo(), // balusters: too thin to cast a clean shadow
+      court: new Geo(), // the waterfall court
+      water: new Geo(),
+      indoor: new Geo(), // passages and interiors the sun never reaches
+      towerUp: new Geo(), // the mill tower's upper room, built where the lower one stands
+      penrose: new Geo(), // one turn of the endless stair, drawn three times
+      penroseEnds: new Geo(),
+      ames: new Geo(), // the room that is not the shape it seems
+      margin: new Geo(), // what lies outside the picture
     },
-    spawn: { pos: [16.4, 0, 16.2], up: 1, yaw: Math.atan2(16.4 - 5.5, 16.2 - 5.5) },
+    // facing the way out, which is locked
+    spawn: { pos: [14, 0, 13.4], up: 1, yaw: Math.PI },
   };
+  const allGeos = () => Object.values(W.geo).flat();
 
   let k = 0;
   const P = (p) => permPoint(p, k);
@@ -197,7 +220,17 @@ export function buildWorld() {
   const carpet = (min, max) => W.geo.decal.box(min, max, FIN.RUNNER);
 
   // ---- trees and garden furniture ----------------------------------------
+  // foliage blobs are knobbly rather than round
   const ico = new THREE.IcosahedronGeometry(1, 2);
+  {
+    const pos = ico.attributes.position;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      const b = 1 + 0.1 * Math.sin(v.x * 5.1 + v.y * 3.3) + 0.08 * Math.sin(v.y * 6.7 - v.z * 4.9) + 0.07 * Math.sin(v.z * 8.3 + v.x * 2.1);
+      pos.setXYZ(i, v.x * b, v.y * b, v.z * b);
+    }
+  }
   const cone = new THREE.ConeGeometry(1, 1, 10, 3);
   const cyl = new THREE.CylinderGeometry(1, 1, 1, 10, 1);
   const M = (px, py, pz, sx, sy, sz) => new THREE.Matrix4().compose(new THREE.Vector3(px, py, pz), new THREE.Quaternion(), new THREE.Vector3(sx, sy, sz));
@@ -269,10 +302,17 @@ export function buildWorld() {
     });
   };
 
+  const setK = (kk) => {
+    k = kk;
+    for (const g of allGeos()) g.setPerm(k);
+  };
+  const bars = tribarPieces(0.78);
+  const PIECE_OF = [0, 2, 1]; // which bar each floor's room holds
+
   // =========================================================================
-  for (k = 0; k < 3; k++) {
+  for (let kk = 0; kk < 3; kk++) {
+    setK(kk);
     const G = W.geo;
-    for (const g of [G.inner, G.shell, G.out, G.high, G.decal, G.fine, ...G.ceil]) g.setPerm(k);
     const ceil = G.ceil[k];
 
     // ---- shell ------------------------------------------------------------
@@ -285,7 +325,10 @@ export function buildWorld() {
         { u0: 0, u1: 3.2, v0: 12.8, v1: 15.2 }, // garden arch (u = y, v = z)
         { u0: 7, u1: 9.2, v0: 18.0, v1: 19.4 }, // overlook door
         { u0: 13.0, u1: 14.4, v0: 7, v1: 9.2 }, // next walker's study door
+        { u0: 0, u1: 2.8, v0: 3.2, v1: 4.8 }, // the marked door to this floor's strange room
       ];
+      // the way out, under the first walker's gallery
+      if (k === 2) holes.push({ u0: 13.0, u1: 15.0, v0: 0, v1: 3.0 });
       for (const r of rectMinus({ u0: -T, u1: L + T, v0: -T, v1: L + T }, holes)) {
         block(ceil, [L, r.u0, r.v0], [L + T, r.u1, r.v1], FIN.SHELL);
       }
@@ -297,6 +340,19 @@ export function buildWorld() {
       solid([L - 0.12, 0, 15.2], [L, 2.0, 15.5]);
       ceil.box([L - 0.16, 2.0, 12.44], [L, 2.14, 12.86], FIN.STONE);
       ceil.box([L - 0.16, 2.0, 15.14], [L, 2.14, 15.56], FIN.STONE);
+
+      // the marked door: arch, jambs, and over it a tablet showing which bar
+      // of the triangle lies beyond
+      archTop(ceil, { uAx: 2, vAx: 1, u0: 3.2, u1: 4.8, vs: 2.0, tAx: 0, t0: L, t1: L + T, fin: FIN.SHELL });
+      for (const z of [2.98, 4.8]) {
+        ceil.box([L - 0.1, 0, z], [L, 2.0, z + 0.22], FIN.STONE);
+        solid([L - 0.1, 0, z], [L, 2.0, z + 0.22]);
+        ceil.box([L - 0.14, 2.0, z - 0.05], [L, 2.12, z + 0.27], FIN.STONE);
+      }
+      ceil.box([L - 0.07, 3.05, 3.38], [L, 4.12, 4.62], FIN.STONE);
+      ceil.box([L - 0.1, 2.99, 3.32], [L, 3.05, 4.68], FIN.STONE);
+      const face = basisFrom([0, 0, 1], [0, 1, 0], [-1, 0, 0]).setPosition(L - 0.08, 3.5, 4.0);
+      bars.forEach((pts, i) => ceil.add(plateGeometry(pts, 0.024, i === PIECE_OF[k] ? FIN.FIGURE_DARK : FIN.PLASTER), face, i === PIECE_OF[k] ? FIN.FIGURE_DARK : FIN.PLASTER));
     }
 
     // ---- the knot: three chevron stairs meeting in a cube corner -----------
@@ -426,13 +482,13 @@ export function buildWorld() {
       G.out.box([27.1, 1.0, 13.5], [28.1, 1.08, 14.5], FIN.STONE);
       W.curios.push({ pos: P([27.6, 1.75, 14]), up: AX(1), kind: k, where: 'garden' });
       // terraces falling away beyond the parapet
-      G.out.box([31, -3.2, 5], [38, -2.6, 23], FIN.GROUND);
-      G.out.box([38, -6.2, 2], [46, -5.6, 26], FIN.GROUND);
+      // (they stop at z = 8.5: the ground beside each garden belongs to a room)
+      G.out.box([31, -3.2, 8.5], [38, -2.6, 23], FIN.GROUND);
+      G.out.box([38, -6.2, 8.5], [46, -5.6, 26], FIN.GROUND);
       G.out.box([20.6, -3.2, 19.5], [38, -2.6, 23], FIN.GROUND);
-      G.out.box([20.6, -3.2, 5], [38, -2.6, 8.5], FIN.GROUND);
       const far = (x, z, y) => (rnd() > 0.5 ? cypressNoCollide(G.out, x, y, z) : roundNoCollide(G.out, x, y, z));
-      for (let i = 0; i < 7; i++) far(32.5 + rnd() * 4.5, 6 + rnd() * 16, -2.6);
-      for (let i = 0; i < 7; i++) far(39 + rnd() * 6, 3 + rnd() * 22, -5.6);
+      for (let i = 0; i < 6; i++) far(32.5 + rnd() * 4.5, 10 + rnd() * 12, -2.6);
+      for (let i = 0; i < 6; i++) far(39 + rnd() * 6, 10 + rnd() * 15, -5.6);
 
       if (k === 0) {
         // orchard
@@ -485,7 +541,8 @@ export function buildWorld() {
     figure({ kind: 'walk', up: 1, path: [[12.6, 0, 4.6], [9.92, 0, 4.6], [7.82, 2.1, 4.6]], pingpong: true, speed: 0.95, prop: k === 0 ? 'sack' : null, dark: k === 2 });
     figure({ kind: 'walk', up: 0, path: [[9.3, 0.62, 5.45], [6.6, 3.32, 5.45]], speed: 0.8, pingpong: true, prop: k === 1 ? 'tray' : null, dark: k === 0 });
     // Someone forever strolling up the side of the tower.
-    figure({ kind: 'walk', up: 0, path: [[15.4, 1.0, 7.4], [15.4, 12.4, 7.4]], speed: 0.9, pingpong: true, prop: k === 2 ? 'sack' : null });
+    // (turning back above head height, clear of whoever is on the floor below)
+    figure({ kind: 'walk', up: 0, path: [[15.4, 2.4, 7.4], [15.4, 12.4, 7.4]], speed: 0.9, pingpong: true, prop: k === 2 ? 'sack' : null });
     // Gallery idler, leaning on the rail.
     figure({ kind: 'lean', up: 1, pos: [11.0 + k * 2.2, 7, 17.98], face: [0, 0, -1] });
     // Gallery walker.
@@ -509,6 +566,8 @@ export function buildWorld() {
     geo.add(ico, M(x, y + 1.2, z, 0.58, 1.1, 0.58), FIN.FOLIAGE);
   }
 
-  W.bounds = { min: [-3, -3, -3], max: [34, 34, 34] };
+  buildRooms({ W, THREE, L, T, S, setK, P: (p) => P(p), AX: (a) => AX(a), k: () => k, solid, block, stairs, balustrade, archTop, carpet, column, figure, M, rnd, roundNoCollide, cypressNoCollide, roundTree, cypress, pot, bars, PIECE_OF });
+
+  W.bounds = { min: [-12, -12, -16], max: [46, 36, 36] };
   return W;
 }

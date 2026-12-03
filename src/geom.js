@@ -14,7 +14,15 @@ export const FIN = {
   RUNNER: 9,
   CURIO: 10,
   SHELL: 11, // plaster inside, brick on faces that look outward
+  WATER: 12, // 12..15: flowing along +u, -u, +v, -v of the surface; +0.25 = falling
 };
+
+// Finish id for water on a face whose normal is along world axis `n`,
+// flowing along world axis `f` in direction `sign`.
+export function waterFin(n, f, sign, falling = false) {
+  const u = (n + 1) % 3; // the shader's first surface coordinate for this face
+  return FIN.WATER + (f === u ? 0 : 2) + (sign > 0 ? 0 : 1) + (falling ? 0.25 : 0);
+}
 
 const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
@@ -92,6 +100,23 @@ export class Geo {
     }
   }
 
+  // Flat quad a-b-c-d (counter-clockwise seen from its front), canonical coords.
+  quad(a, b, c, d, fin) {
+    const A = permPoint(a, this.perm);
+    const B = permPoint(b, this.perm);
+    const C = permPoint(c, this.perm);
+    const D = permPoint(d, this.perm);
+    const u = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
+    const v = [D[0] - A[0], D[1] - A[1], D[2] - A[2]];
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const l = Math.hypot(n[0], n[1], n[2]) || 1;
+    n[0] /= l;
+    n[1] /= l;
+    n[2] /= l;
+    this._tri(A, B, C, n, fin);
+    this._tri(A, C, D, n, fin);
+  }
+
   // Any three.js geometry, placed with `matrix` in canonical space.
   add(geometry, matrix, fin) {
     const g = geometry.index ? geometry.toNonIndexed() : geometry;
@@ -130,6 +155,31 @@ export class Geo {
   get triangles() {
     return this.p.length / 9;
   }
+}
+
+// ---------------------------------------------------------------------------
+// The Penrose triangle, cut into its three L-shaped bars. Points are on a
+// 60-degree lattice [a, b] -> (a + b / 2, b * sqrt(3) / 2); the outer triangle
+// has side 9, the bars are 2 wide, the corners are cut by 1. Each bar is the
+// previous one turned by a third of a turn, which is the whole trick.
+// ---------------------------------------------------------------------------
+export function tribarPieces(size = 1) {
+  const N = 9;
+  const A = [[1, 0], [8, 0], [8, 1], [2, 1], [2, 5], [1, 6]];
+  const rho = ([a, b]) => [N - a - b, a];
+  const lattice = [A, A.map(rho), A.map(rho).map(rho)];
+  const k = size / N;
+  const cx = 3 + 3 / 2;
+  const cy = (3 * Math.sqrt(3)) / 2;
+  return lattice.map((poly) => poly.map(([a, b]) => [(a + b / 2 - cx) * k, ((b * Math.sqrt(3)) / 2 - cy) * k]));
+}
+
+// Extruded plate for one bar (or any polygon), finish attribute included.
+export function plateGeometry(points, depth, fin) {
+  const shape = new THREE.Shape(points.map((p) => new THREE.Vector2(p[0], p[1])));
+  const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
+  g.translate(0, 0, -depth / 2);
+  return withFinish(g, fin);
 }
 
 // Decorate a stock geometry with a constant finish attribute.

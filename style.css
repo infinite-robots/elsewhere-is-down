@@ -177,10 +177,50 @@ kbd {
 }
 
 #pause-stats,
-#finale-stats {
+#ending-stats {
   margin: 0 0 1.4rem;
   color: var(--ink-soft);
   font-style: italic;
+}
+
+#pause-goal {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+}
+
+button.quiet {
+  margin-left: 1.2rem;
+  border-color: transparent;
+  box-shadow: none;
+  background: none;
+  font-size: 0.86rem;
+  color: var(--ink-soft);
+}
+
+/* the ending is framed like a print: a plate mark and a pencilled title */
+#platemark {
+  position: absolute;
+  inset: 3.2vh 2.4vw 5.4vh 2.4vw;
+  border: 1px solid rgba(27, 26, 24, 0.42);
+  box-shadow: inset 0 0 0 5px rgba(239, 232, 217, 0.5), inset 0 0 0 6px rgba(27, 26, 24, 0.16);
+  pointer-events: none;
+}
+
+#platemark span {
+  position: absolute;
+  bottom: -1.7em;
+  font-style: italic;
+  font-size: 0.86rem;
+  letter-spacing: 0.06em;
+  color: var(--ink-soft);
+}
+
+#platemark span:first-child {
+  left: 0.2em;
+}
+
+#platemark span:last-child {
+  right: 0.2em;
 }
 
 /* ---------- HUD ---------- */
@@ -219,10 +259,56 @@ kbd {
   color: var(--ink-soft);
 }
 
+#bars {
+  margin-bottom: 4px;
+}
+
+#bars .bar {
+  fill: rgba(239, 232, 217, 0.5);
+  stroke: var(--ink);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+  stroke-dasharray: 2.2 2.2;
+  transition: fill 0.8s;
+}
+
+#bars .bar.on {
+  stroke-dasharray: none;
+}
+
+#bars #bar-0.on {
+  fill: rgba(239, 232, 217, 0.96);
+}
+
+#bars #bar-1.on {
+  fill: rgba(27, 26, 24, 0.5);
+}
+
+#bars #bar-2.on {
+  fill: rgba(27, 26, 24, 0.86);
+}
+
+#bars.pulse {
+  animation: pulse 0.9s ease-out;
+}
+
+@keyframes pulse {
+  0% {
+    transform: scale(1.5);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+#bars {
+  transform-origin: 100% 100%;
+}
+
 #towers span {
   display: inline-block;
-  width: 9px;
-  height: 20px;
+  width: 7px;
+  height: 14px;
   margin-left: 6px;
   border: 1.4px solid var(--ink);
   background: rgba(239, 232, 217, 0.55);

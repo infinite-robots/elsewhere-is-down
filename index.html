@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
     <title>Elsewhere Is Down</title>
-    <meta name="description" content="A walk through an impossible stairwell with three gravities, after M. C. Escher's Relativity (1953)." />
+    <meta name="description" content="Find three bars of an impossible triangle in a house with three gravities, an endless waterfall and a stair that only climbs, and leave the picture. After M. C. Escher." />
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
     <script type="importmap">
@@ -31,6 +31,13 @@
         </svg>
       </div>
       <div id="tally">
+        <div id="bars" title="Bars of the triangle">
+          <svg viewBox="-40 -34 80 66" width="92" height="76" aria-hidden="true">
+            <polygon class="bar" id="bar-0" />
+            <polygon class="bar" id="bar-1" />
+            <polygon class="bar" id="bar-2" />
+          </svg>
+        </div>
         <div id="towers" title="Belvederes reached"><span></span><span></span><span></span></div>
         <div id="curios"></div>
       </div>
@@ -39,7 +46,7 @@
 
     <div id="title" class="overlay">
       <div class="plate">
-        <p class="kicker">a walk through three gravities</p>
+        <p class="kicker">an escape through three gravities</p>
         <h1>Elsewhere<br />Is Down</h1>
         <p class="after">after M.&nbsp;C.&nbsp;Escher, <em>Relativity</em>, lithograph, 1953</p>
         <button id="enter" type="button">Step inside</button>
@@ -50,13 +57,14 @@
           <li><kbd>V</kbd> step back from the print</li>
           <li><kbd>M</kbd> sound</li>
         </ul>
-        <p class="hint">Follow a carpet into a wall, and the wall will take you.</p>
+        <p class="hint">Three bars of a triangle are hidden in the house. Find them, open the door, and leave the picture.</p>
       </div>
     </div>
 
     <div id="pause" class="overlay hidden">
       <div class="plate small">
         <h2>Paused</h2>
+        <p id="pause-goal"></p>
         <p id="pause-stats"></p>
         <button id="resume" type="button">Walk on</button>
         <ul class="keys">
@@ -70,12 +78,14 @@
       </div>
     </div>
 
-    <div id="finale" class="overlay clear hidden">
+    <div id="ending" class="overlay clear hidden">
+      <div id="platemark"><span>Elsewhere Is Down</span><span>after M.&nbsp;C.&nbsp;Escher</span></div>
       <div class="plate small low">
-        <p class="kicker">three floors · three downs · one house</p>
-        <h2>You have stood everywhere.</h2>
-        <p id="finale-stats"></p>
-        <button id="wander" type="button">Keep wandering</button>
+        <p class="kicker">you have left the picture</p>
+        <h2>Outside, there is only the margin.</h2>
+        <p id="ending-stats"></p>
+        <button id="back-in" type="button">Walk back in</button>
+        <button id="again" type="button" class="quiet">Begin again</button>
       </div>
     </div>
 

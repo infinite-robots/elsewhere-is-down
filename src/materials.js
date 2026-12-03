@@ -13,6 +13,14 @@ import * as THREE from 'three';
 //   R  ink coverage, 0 = bare paper, 1 = solid ink
 //   GB world normal, octahedral
 //   A  finish id / 16 (used by the outline pass to separate materials)
+//
+// Per-material switches:
+//   uObjSpace  anchor strokes to the object, not the world. Besides moving
+//              figures this is what makes the seamless rooms seamless: two
+//              copies of a room drawn from one geometry get identical strokes.
+//   uIndoor    ignore the sun, so interiors match wherever they are placed.
+//   uAmes      strokes and paving are laid out in the room the doorway sees,
+//              not the room that is really there (see rooms.js).
 // ---------------------------------------------------------------------------
 
 export const hatchUniforms = {
@@ -48,6 +56,10 @@ uniform float uSpacing;
 uniform float uTime;
 uniform float uFlat;
 uniform float uAerial;
+uniform float uIndoor;
+uniform float uAmes;
+uniform vec3 uAmesE;
+uniform vec3 uAmesC;
 varying float vFinish;
 varying vec3 vHPos;
 varying vec3 vHNormal;
@@ -143,8 +155,48 @@ float gridLines(vec2 uv, vec2 cell, vec2 fwuv, float wpx) {
   return max(lx, ly);
 }
 
-float leafField(vec3 q) {
-  return vnoise(q.xy + q.z * 0.71) * 0.6 + vnoise(q.yz * 1.9 + q.x * 0.53) * 0.4;
+vec3 h33(vec3 p) {
+  p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+// Leaf clumps: distance to the nearest and second-nearest clump centre, and
+// the nearest clump's own random numbers. leafR is left pointing from the
+// fragment to that centre.
+vec3 leafR;
+vec4 leafCells(vec3 p) {
+  vec3 ip = floor(p);
+  vec3 fp = fract(p);
+  float d1 = 9.0;
+  float d2 = 9.0;
+  vec3 id = vec3(0.0);
+  for (int z = -1; z <= 1; z++)
+    for (int y = -1; y <= 1; y++)
+      for (int x = -1; x <= 1; x++) {
+        vec3 g = vec3(float(x), float(y), float(z));
+        vec3 o = h33(ip + g);
+        vec3 r = g + 0.15 + 0.7 * o - fp;
+        float d = dot(r, r);
+        if (d < d1) { d2 = d1; d1 = d; id = o; leafR = r; }
+        else if (d < d2) d2 = d;
+      }
+  return vec4(sqrt(d1), sqrt(d2), id.x, id.y);
+}
+
+// One size of water stroke: dashes along a, in lanes sp apart across c, each
+// lane with its own length, speed and phase.
+float waterLines(float a, float c, float fwc, float sp, float fast, float seed) {
+  float lane = floor(c / sp);
+  float h = h11(lane * 3.7 + 1.3 + seed);
+  float len = sp * mix(9.0, 26.0, fast) * (0.7 + 0.6 * h);
+  float f = fract(a / len - uTime * mix(1.0, 3.4, fast) * (0.85 + 0.4 * h) / len + h * 9.0);
+  float duty = mix(0.36, 0.7, fast) + 0.2 * h;
+  float dash = smoothstep(0.0, 0.06, f) * (1.0 - smoothstep(duty - 0.08, duty, f));
+  float d = abs(fract(c / sp) - 0.5 - 0.3 * (h - 0.5)) * sp;
+  float px = sp / max(fwc, 1e-6); // lane width in pixels
+  float l = lineAA(d, fwc, mix(0.5, 0.8, fast)) * clamp(px / 5.0 - 0.6, 0.0, 1.0);
+  return l * dash * mix(0.72, 0.9, fast);
 }
 
 // Returns albedo in x, directly drawn ink (joints, ornament) in y and how
@@ -168,7 +220,7 @@ vec3 finishPattern(float fin, vec3 pos, vec3 N, vec3 dpx, vec3 dpy, float lit) {
 
   if (fin < 0.5) { // plaster
     albedo = 0.9 + 0.07 * mott;
-  } else if (fin < 1.5 || fin > 10.5) { // floor / shell
+  } else if (fin < 1.5 || (fin > 10.5 && fin < 11.5)) { // floor / shell
     bool paved = fin < 1.5 && sgn > 0.0 && flat_ > 0.5;
     bool outer = fin > 10.5 && sgn > 0.0 && flat_ > 0.5;
     if (paved) {
@@ -222,28 +274,33 @@ vec3 finishPattern(float fin, vec3 pos, vec3 N, vec3 dpx, vec3 dpy, float lit) {
     float jx = abs(fract((uv.x + sh) / 0.6 + 0.5) - 0.5) * 0.6;
     float fade = clamp(0.22 / fwuv.y / 7.0 - 0.6, 0.0, 1.0);
     ink = max(lineAA(jy, fwuv.y, 0.5), lineAA(jx, fwuv.x, 0.5)) * 0.5 * fade;
-  } else if (fin < 4.5) { // foliage: scalloped contour scribble instead of straight hatching
+  } else if (fin < 4.5) { // foliage: clumps of leaves, each outlined, some in shade
 #ifdef HATCH_LOW
     albedo = 0.55;
     float D = clamp(1.0 - albedo * lit * (0.7 + 0.6 * lit), 0.0, 1.0);
     ink = step(1.0 - D * 0.9, h21(floor(pos.xy * 23.0 + pos.z * 17.0))) * 0.85;
-#else
-    const float FS = 8.5;
-    float n = leafField(pos * FS);
-    float nx = leafField((pos + dpx) * FS) - n;
-    float ny = leafField((pos + dpy) * FS) - n;
-    albedo = 0.55;
-    float D = clamp(1.0 - albedo * lit * (0.7 + 0.6 * lit) - 0.25 * (n - 0.5), 0.0, 1.0);
-    float m = mix(2.2, 7.0, D);
-    float g = m * length(vec2(nx, ny));
-    float c = abs(fract(n * m) - 0.5);
-    float dpxl = c / max(g, 1e-5);
-    float w = mix(0.45, 1.1, D);
-    ink = (1.0 - smoothstep(w - 0.5, w + 0.6, dpxl)) * clamp(1.5 - g * 3.0, 0.0, 1.0);
-    ink = max(ink * 0.95, smoothstep(0.62, 1.0, D) * 0.75);
-#endif
     hatchAmt = 0.55;
     albedo = 0.86;
+#else
+    const float FS = 6.2;
+    float pxw = length(dpx) * FS; // clump-space units per pixel
+    vec4 lc = leafCells(pos * FS);
+    // which side of its clump this point is on: 1 = turned away from the sun
+    // (measured along the surface: a clump whose centre lies under or over the
+    // leaf surface must still have a lit edge and a shaded one)
+    const vec3 SUN = vec3(0.6, 0.66, 0.46);
+    vec3 rt = leafR - N * dot(leafR, N);
+    vec3 st = SUN - N * dot(SUN, N);
+    float away = dot(rt, st) / max(length(rt) * max(length(st), 0.25), 1e-5);
+    float border = (lc.y - lc.x) * 0.5;
+    float seen = clamp(0.1 / max(pxw, 1e-5) - 0.5, 0.0, 1.0); // clumps too small to draw melt into tone
+    // the pen only goes round the shaded side of each clump: a row of scallops
+    float wpx = 0.45 + 0.75 * smoothstep(0.1, 0.9, away) + 0.3 * lc.w;
+    ink = (1.0 - smoothstep(wpx - 0.5, wpx + 0.6, border / max(pxw, 1e-5))) * smoothstep(-0.2, 0.3, away) * seen * 0.92;
+    // each clump is a small round thing: light on top, shaded underneath
+    albedo = 1.02 - (0.34 * smoothstep(-0.1, 0.9, away) + 0.1 * lc.z) * seen - 0.14 * (1.0 - seen);
+    hatchAmt = 0.8;
+#endif
   } else if (fin < 5.5) { // figure, pale
     albedo = 0.95;
   } else if (fin < 6.5) { // figure, dark cloth
@@ -263,6 +320,18 @@ vec3 finishPattern(float fin, vec3 pos, vec3 N, vec3 dpx, vec3 dpy, float lit) {
     albedo = mix(0.42, 0.74, diamond);
   } else if (fin < 10.5) { // curio: almost untouched paper
     albedo = 1.12;
+  } else if (fin > 11.5) { // water: broken strokes that slide along the flow
+    float dirId = floor(fin - 12.0 + 0.01);
+    float fast = step(0.2, fract(fin)); // falling water
+    bool alongU = dirId < 1.5;
+    float sgnF = mod(dirId, 2.0) < 0.5 ? 1.0 : -1.0;
+    float a = (alongU ? uv.x : uv.y) * sgnF;
+    float c = alongU ? uv.y : uv.x;
+    float fwc = alongU ? fwuv.y : fwuv.x;
+    // drawn at two sizes, so it still reads as moving water from across the court
+    ink = max(waterLines(a, c, fwc, mix(0.075, 0.05, fast), fast, 0.0), waterLines(a, c, fwc, mix(0.3, 0.17, fast), fast, 5.0) * 0.9);
+    albedo = 1.08;
+    hatchAmt = mix(0.3, 0.12, fast);
   }
   return vec3(albedo, ink, hatchAmt);
 }
@@ -272,22 +341,29 @@ const FRAG_OUT = /* glsl */ `
 {
   vec3 N = normalize(vWNormal);
   vec3 HN = normalize(vHNormal);
-  vec3 dpx = dFdx(vHPos);
-  vec3 dpy = dFdy(vHPos);
+  vec3 hpos = vHPos;
+  if (uAmes > 0.5) {
+    // undo the room's distortion: where the doorway believes this point to be
+    vec3 q = vWPos - uAmesE;
+    hpos = uAmesE + q / max(1.0 - dot(uAmesC, q), 0.05);
+  }
+  vec3 dpx = dFdx(hpos);
+  vec3 dpy = dFdy(hpos);
   // Lambert from three (with shadows) arrives in outgoingLight.
-  float direct = clamp(outgoingLight.r, 0.0, 1.0);
+  float direct = clamp(outgoingLight.r, 0.0, 1.0) * (1.0 - uIndoor);
   // Ambient: each face direction has its own grey, so the three floors and
   // the three ceilings stay distinct even in shadow.
   vec3 w = N * N;
   vec3 pos_ = vec3(0.71, 0.75, 0.68);
   vec3 neg_ = vec3(0.65, 0.45, 0.70);
   float amb = dot(w, mix(neg_, pos_, step(0.0, N)));
-  float lit = amb + direct * 0.40;
-  vec3 pat = finishPattern(vFinish, vHPos, HN, dpx, dpy, lit);
+  // indoors there is no sun, only an even light from the doorways
+  float lit = amb + direct * 0.40 + uIndoor * 0.2;
+  vec3 pat = finishPattern(vFinish, hpos, HN, dpx, dpy, lit);
   float tone = pat.x * lit;
 #ifndef HATCH_LOW
   // a little unevenness, as if the stone was worked by hand
-  tone *= 0.94 + 0.12 * vnoise(vHPos.xy * 0.35 + vHPos.z * 0.27);
+  tone *= 0.94 + 0.12 * vnoise(hpos.xy * 0.35 + hpos.z * 0.27);
 #endif
   // aerial perspective
   float dist = length(vWPos - cameraPosition);
@@ -299,15 +375,15 @@ const FRAG_OUT = /* glsl */ `
   vec3 an = abs(HN);
   float ink = 0.0;
 #ifdef HATCH_LOW
-  if (an.x > an.y && an.x > an.z) ink = hatchPlane(vHPos.yz, dpx.yz, dpy.yz, dark, 3.0, 0.0);
-  else if (an.y > an.z) ink = hatchPlane(vHPos.zx, dpx.zx, dpy.zx, dark, 11.0, 0.0);
-  else ink = hatchPlane(vHPos.xy, dpx.xy, dpy.xy, dark, 23.0, 0.0);
+  if (an.x > an.y && an.x > an.z) ink = hatchPlane(hpos.yz, dpx.yz, dpy.yz, dark, 3.0, 0.0);
+  else if (an.y > an.z) ink = hatchPlane(hpos.zx, dpx.zx, dpy.zx, dark, 11.0, 0.0);
+  else ink = hatchPlane(hpos.xy, dpx.xy, dpy.xy, dark, 23.0, 0.0);
 #else
   vec3 wts = pow(an, vec3(6.0));
   wts /= (wts.x + wts.y + wts.z);
-  if (wts.x > 0.02) ink += wts.x * hatchPlane(vHPos.yz, dpx.yz, dpy.yz, dark, 3.0, 0.0);
-  if (wts.y > 0.02) ink += wts.y * hatchPlane(vHPos.zx, dpx.zx, dpy.zx, dark, 11.0, 0.0);
-  if (wts.z > 0.02) ink += wts.z * hatchPlane(vHPos.xy, dpx.xy, dpy.xy, dark, 23.0, 0.0);
+  if (wts.x > 0.02) ink += wts.x * hatchPlane(hpos.yz, dpx.yz, dpy.yz, dark, 3.0, 0.0);
+  if (wts.y > 0.02) ink += wts.y * hatchPlane(hpos.zx, dpx.zx, dpy.zx, dark, 11.0, 0.0);
+  if (wts.z > 0.02) ink += wts.z * hatchPlane(hpos.xy, dpx.xy, dpy.xy, dark, 23.0, 0.0);
 #endif
   // a crayon wash under the strokes carries the deepest tones
   float wash = smoothstep(0.6, 1.0, dark);
@@ -329,17 +405,25 @@ export function setHatchTier(low) {
   }
 }
 
-function patch(material, objSpace) {
+function patch(material, { objSpace = false, indoor = false, ames = null } = {}) {
   allMaterials.push(material);
   material.defines = {};
   material.userData.uObjSpace = { value: objSpace ? 1 : 0 };
   material.userData.uFlat = { value: 0 };
+  material.userData.uIndoor = { value: indoor ? 1 : 0 };
+  material.userData.uAmes = { value: ames ? 1 : 0 };
+  material.userData.uAmesE = { value: new THREE.Vector3().fromArray(ames ? ames.E : [0, 0, 0]) };
+  material.userData.uAmesC = { value: new THREE.Vector3().fromArray(ames ? ames.c : [0, 0, 0]) };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uSpacing = hatchUniforms.uSpacing;
     shader.uniforms.uTime = hatchUniforms.uTime;
     shader.uniforms.uAerial = hatchUniforms.uAerial;
     shader.uniforms.uObjSpace = material.userData.uObjSpace;
     shader.uniforms.uFlat = material.userData.uFlat;
+    shader.uniforms.uIndoor = material.userData.uIndoor;
+    shader.uniforms.uAmes = material.userData.uAmes;
+    shader.uniforms.uAmesE = material.userData.uAmesE;
+    shader.uniforms.uAmesC = material.userData.uAmesC;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\n' + VERT_PARS)
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n' + VERT_MAIN);
@@ -356,12 +440,12 @@ function patch(material, objSpace) {
   return material;
 }
 
-export function makeHatchMaterial({ objSpace = false } = {}) {
+export function makeHatchMaterial(opts = {}) {
   const m = new THREE.MeshLambertMaterial({ color: 0xffffff });
   m.toneMapped = false;
   // drawn after a depth pre-pass; the nudge keeps LEQUAL robust across drivers
   m.polygonOffset = true;
   m.polygonOffsetFactor = 0;
   m.polygonOffsetUnits = -4;
-  return patch(m, objSpace);
+  return patch(m, opts);
 }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FIN, withFinish } from './geom.js';
+import { groundTop } from './player.js';
 
 // ---------------------------------------------------------------------------
 // The inhabitants: smooth, faceless lay figures, each loyal to one gravity.
@@ -9,8 +10,25 @@ const AX = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Ve
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();
+const _d = new THREE.Vector3();
+const _e = new THREE.Vector3();
 const _m = new THREE.Matrix4();
 const _q = new THREE.Quaternion();
+
+// Where each figure starts on its round is fixed, so the house is the same
+// house on every visit.
+let seed = 20261203;
+function rand() {
+  seed = (seed * 16807) % 2147483647;
+  return seed / 2147483647;
+}
+
+const TREAD = 0.25; // every stair in the house
+const STEP_FLAT = 0.34;
+const STEP_STAIR = TREAD * Math.SQRT2; // one tread per step
+const THIGH = 0.4;
+const SHIN = 0.425; // knee to the middle of the foot
+const SOLE = 0.036; // middle of the foot above the ground
 
 let partCache = null;
 function parts() {
@@ -74,9 +92,10 @@ function parts() {
 }
 
 export class Figure {
-  constructor(spec, material) {
+  constructor(spec, material, world) {
     this.spec = spec;
     this.up = spec.up;
+    this.world = world;
     const P = parts();
     const mesh = (g) => {
       const m = new THREE.Mesh(g, material);
@@ -114,7 +133,7 @@ export class Figure {
       knee.add(foot);
       hip.add(knee);
       body.add(hip);
-      return { hip, knee };
+      return { hip, knee, foot, sx };
     };
     const arm = (sx) => {
       const sh = new THREE.Group();
@@ -132,6 +151,7 @@ export class Figure {
     };
     this.legL = leg(-1);
     this.legR = leg(1);
+    this.legs = [this.legL, this.legR];
     this.armL = arm(-1);
     this.armR = arm(1);
 
@@ -164,27 +184,54 @@ export class Figure {
       torso.add(c);
     }
 
-    this.phase = Math.random() * 6.28;
-    this.s = 0;
-    this.speedScale = 1;
-    this.patience = 3;
-    this.t = Math.random() * 10;
-    this.heading = new THREE.Vector3(0, 0, 1);
-    this.qTarget = new THREE.Quaternion();
+    // every node of the rig, in a fixed order, so a copy can mirror a leader
+    this.nodes = [];
+    root.traverse((o) => this.nodes.push(o));
 
-    if (spec.kind === 'walk') {
+    this.phase = rand() * 6.28;
+    this.s = 0;
+    this.dir = 1;
+    this.speedScale = 1;
+    this.wait = 0;
+    this.slope = 0;
+    this.t = rand() * 10;
+    this.qTarget = new THREE.Quaternion();
+    this.leader = null; // set by the caller for figures that copy another
+    this.offset = new THREE.Vector3();
+    this.copies = []; // world offsets at which copies of this figure walk
+
+    if (spec.kind === 'walk' && !spec.follow) {
       let pts = spec.path.map((p) => new THREE.Vector3(p[0], p[1], p[2]));
       if (spec.pingpong) pts = pts.concat(pts.slice(1, -1).reverse());
       this.pts = pts;
+      // 'wrap' paths are one turn of a staircase that never ends: reaching
+      // the last point puts the walker back on the first
+      this.wrap = !!spec.wrap;
+      this.jump = this.wrap ? new THREE.Vector3().subVectors(pts[0], pts[pts.length - 1]) : null;
       this.segLen = [];
       this.total = 0;
-      for (let i = 0; i < pts.length; i++) {
+      const nSeg = this.wrap ? pts.length - 1 : pts.length;
+      for (let i = 0; i < nSeg; i++) {
         const l = pts[i].distanceTo(pts[(i + 1) % pts.length]);
         this.segLen.push(l);
         this.total += l;
       }
-      this.s = Math.random() * this.total;
+      this.s = spec.s0 !== undefined ? spec.s0 : rand() * this.total;
+      if (spec.copies) this.copies = spec.copies.map((o) => new THREE.Vector3(o[0], o[1], o[2]));
       this._place(0, true);
+      // gait: which foot is in the air, how far through its step, where both are
+      this.sw = 0;
+      this.gf = 0;
+      this.steps = 0;
+      this.hold = true;
+      this.feet = [0, 1].map((i) => {
+        const p = new THREE.Vector3();
+        this._footTarget(this.s, this.legs[i].sx, p);
+        return { p, a: p.clone(), b: p.clone(), now: p.clone() };
+      });
+      this._solve();
+    } else if (spec.kind === 'walk') {
+      this.offset.fromArray(spec.offset);
     } else {
       root.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
       _a.set(spec.face[0], spec.face[1], spec.face[2]);
@@ -204,24 +251,95 @@ export class Figure {
     this.qTarget.setFromRotationMatrix(_m);
   }
 
-  _place(dt, snap) {
-    const { pts, segLen } = this;
-    let s = this.s % this.total;
+  // Point and unit tangent of the path at arc length s.
+  _pathAt(s, pos, tan) {
+    const { pts, segLen, total } = this;
+    s = ((s % total) + total) % total;
     let i = 0;
-    while (s > segLen[i]) {
+    while (i < segLen.length - 1 && s > segLen[i]) {
       s -= segLen[i];
-      i = (i + 1) % pts.length;
+      i++;
     }
     const a = pts[i];
     const b = pts[(i + 1) % pts.length];
-    const f = segLen[i] > 0 ? s / segLen[i] : 0;
-    this.root.position.lerpVectors(a, b, f);
-    _a.subVectors(b, a);
+    pos.lerpVectors(a, b, segLen[i] > 0 ? Math.min(1, s / segLen[i]) : 0);
+    if (tan) tan.subVectors(b, a).normalize();
+  }
+
+  _place(dt, snap) {
+    this._pathAt(this.s, this.root.position, _a);
+    this.slope = Math.abs(_a.dot(AX[this.up]));
+    _a.multiplyScalar(this.dir);
+    this.rise = _a.dot(AX[this.up]); // > 0 going up
     this._orient(_a);
     if (snap) this.root.quaternion.copy(this.qTarget);
     else this.root.quaternion.slerp(this.qTarget, 1 - Math.exp(-dt * 7));
-    // climbing or level?
-    this.slope = Math.abs(_a.normalize().dot(AX[this.up]));
+  }
+
+  // Where a foot should come down when the body reaches arc length s: beside
+  // the path, on the floor, and on a stair in the middle of a tread.
+  _footTarget(s, sx, out) {
+    const up = this.up;
+    const U = AX[up];
+    this._pathAt(s, out, _d);
+    // on a wrapping stair, a step past the end lands on the next turn up
+    if (this.wrap) out.addScaledVector(this.jump, -Math.floor(s / this.total));
+    const climbing = Math.abs(_d.dot(U)) > 0.3;
+    _d.multiplyScalar(this.dir);
+    _d.addScaledVector(U, -_d.dot(U)).normalize();
+    _e.crossVectors(U, _d);
+    out.addScaledVector(_e, sx * 0.09);
+    const p = [out.x, out.y, out.z];
+    if (climbing) {
+      const d = [Math.abs(_d.x), Math.abs(_d.y), Math.abs(_d.z)];
+      const h = d[0] > d[1] && d[0] > d[2] ? 0 : d[1] > d[2] ? 1 : 2;
+      p[h] = (Math.floor(p[h] / TREAD) + 0.5) * TREAD;
+    }
+    const top = groundTop(this.world, p, up, 0.9, 0.5);
+    if (top > -Infinity) p[up] = top;
+    out.set(p[0], p[1], p[2]);
+    this.lastOnStair = climbing;
+    return out;
+  }
+
+  // Two-bone IK for both legs from the current foot positions.
+  _solve() {
+    const U = AX[this.up];
+    const { root, body } = this;
+    _q.copy(root.quaternion).invert();
+    let drop = 0;
+    const local = [];
+    for (let i = 0; i < 2; i++) {
+      const v = new THREE.Vector3().copy(this.feet[i].now).addScaledVector(U, SOLE).sub(root.position).applyQuaternion(_q);
+      v.z -= 0.03; // the foot sits a little forward of the shin
+      local.push(v);
+      const dy = 0.86 - 0.012 - v.y;
+      const dx = v.x - this.legs[i].sx * 0.085;
+      const reach = Math.sqrt(dx * dx + dy * dy + v.z * v.z);
+      drop = Math.max(drop, reach - (THIGH + SHIN - 0.008));
+    }
+    // the hips sink as far as the longer reach needs, without snapping
+    // the hips sink at once, as far as the longer reach needs, and rise gently
+    this.sink = Math.max(Math.min(0.4, Math.max(0, drop)), (this.sink || 0) - 0.012);
+    body.position.y = -0.012 - this.sink;
+    for (let i = 0; i < 2; i++) {
+      const leg = this.legs[i];
+      _d.copy(local[i]).sub(body.position).sub(leg.hip.position);
+      let len = _d.length();
+      _d.multiplyScalar(1 / Math.max(len, 1e-5));
+      len = Math.max(0.3, Math.min(THIGH + SHIN - 0.004, len));
+      const alpha = Math.acos(Math.max(-1, Math.min(1, (THIGH * THIGH + len * len - SHIN * SHIN) / (2 * THIGH * len))));
+      const inner = Math.acos(Math.max(-1, Math.min(1, (THIGH * THIGH + SHIN * SHIN - len * len) / (2 * THIGH * SHIN))));
+      // the knee bends in the plane that holds the leg and is square to the hips
+      _a.set(1, 0, 0).addScaledVector(_d, -_d.x).normalize();
+      _b.copy(_d).applyAxisAngle(_a, -alpha).negate(); // thigh's own up axis
+      _c.crossVectors(_a, _b);
+      _m.makeBasis(_a, _b, _c);
+      leg.hip.quaternion.setFromRotationMatrix(_m);
+      leg.knee.rotation.x = Math.PI - inner;
+      // keep the sole roughly level
+      leg.foot.rotation.x = -(Math.PI - inner) + alpha + Math.atan2(_d.z, -_d.y);
+    }
   }
 
   _pose() {
@@ -251,42 +369,131 @@ export class Figure {
       legL.hip.rotation.x = 0.12;
       legR.hip.rotation.x = -0.2;
       legR.knee.rotation.x = 0.35;
+    } else if (k === 'stand') {
+      for (const a of [armL, armR]) a.el.rotation.x = -0.12;
     }
   }
 
-  update(dt, playerPos) {
+  // Copies walk in step with their leader, a fixed distance away.
+  _mirror() {
+    const src = this.leader.nodes;
+    const dst = this.nodes;
+    for (let i = 0; i < dst.length; i++) {
+      dst[i].position.copy(src[i].position);
+      dst[i].quaternion.copy(src[i].quaternion);
+    }
+    this.root.position.add(this.offset);
+  }
+
+  update(dt, playerPos, playerUp = 1) {
     this.t += dt;
     const k = this.spec.kind;
     if (k !== 'walk') {
       // idle breathing
       this.torso.rotation.z = Math.sin(this.t * 0.7 + this.phase) * 0.012;
       if (k === 'lean') this.head.rotation.y = Math.sin(this.t * 0.23 + this.phase) * 0.5;
+      else if (k === 'stand' && this.spec.sway) this.head.rotation.y = Math.sin(this.t * 0.31 + this.phase) * 0.35;
       return;
     }
-    // be polite: stop if the visitor is in the way
+    if (this.leader) {
+      this._mirror();
+      return;
+    }
+
+    // Manners: if the visitor stands in the way, wait a moment, then turn
+    // round and go back the way you came. "In the way" is judged body to
+    // body, since the visitor may be standing on what this walker calls a wall.
     const p = this.root.position;
-    const d = Math.hypot(p.x - playerPos[0], p.y - playerPos[1], p.z - playerPos[2]);
-    // ...but not forever: after a few seconds, carry on regardless
-    if (d < 1.5 && this.patience > 0) this.patience -= dt;
-    else if (d >= 1.5) this.patience = Math.min(3, (this.patience || 0) + dt * 0.5);
-    const want = d < 1.5 && this.patience > 0 ? 0 : 1;
-    this.speedScale += (want - this.speedScale) * (1 - Math.exp(-dt * 5));
-    const v = this.spec.speed * this.speedScale;
-    this.s += v * dt;
+    const U = AX[this.up];
+    const V = AX[playerUp];
+    let d = 1e9;
+    let ahead = 0;
+    _b.set(0, 0, 1).applyQuaternion(this.root.quaternion);
+    for (let i = -1; i < this.copies.length; i++) {
+      _c.set(playerPos[0] - p.x, playerPos[1] - p.y, playerPos[2] - p.z);
+      if (i >= 0) _c.sub(this.copies[i]);
+      if (_c.lengthSq() > 16) continue;
+      for (let m = 0; m < 3; m++)
+        for (let n = 0; n < 3; n++) {
+          _a.copy(_c).addScaledVector(V, 0.25 + n * 0.65).addScaledVector(U, -(0.3 + m * 0.6));
+          const l = _a.length();
+          if (l < d) {
+            d = l;
+            ahead = l > 1e-4 ? _a.dot(_b) / l : 0;
+          }
+        }
+    }
+    // having turned back, keep going for a while whatever happens: a visitor
+    // standing across the road is in the way in both directions
+    this.resolve = Math.max(0, (this.resolve || 0) - dt);
+    const blocked = d < 1.1 && ahead > 0.2 && this.resolve === 0;
+    if (blocked) {
+      this.wait += dt;
+      if (this.wait > 1.0) {
+        this.dir = -this.dir;
+        this.wait = 0;
+        this.hold = true;
+        this.resolve = 2.5;
+      }
+    } else this.wait = Math.max(0, this.wait - dt);
+    this.speedScale += ((blocked ? 0 : 1) - this.speedScale) * (1 - Math.exp(-dt * 5));
+
+    const climbing = this.slope > 0.3;
+    const L = climbing ? STEP_STAIR : STEP_FLAT;
+    const v = this.spec.speed * this.speedScale * (climbing ? 0.62 : 1);
+    const ds = v * dt;
+    this.s += this.dir * ds;
+    if (this.wrap && (this.s >= this.total || this.s < 0)) {
+      const sign = this.s < 0 ? -1 : 1;
+      this.s -= sign * this.total;
+      for (const f of this.feet) for (const q of [f.p, f.a, f.b, f.now]) q.addScaledVector(this.jump, sign);
+    } else if (!this.wrap) this.s = ((this.s % this.total) + this.total) % this.total;
     this._place(dt, false);
 
-    const stride = 0.62;
-    this.phase += (v * dt * Math.PI) / stride;
-    const ph = this.phase;
-    const amp = 0.52 * this.speedScale;
-    const lift = 0.35 * this.slope * this.speedScale;
-    const { legL, legR, armL, armR } = this;
-    const sw = Math.sin(ph);
-    legL.hip.rotation.x = -amp * sw - lift * Math.max(0, sw);
-    legR.hip.rotation.x = amp * sw - lift * Math.max(0, -sw);
-    legL.knee.rotation.x = (0.15 + 0.75 * Math.max(0, Math.sin(ph - 2.0))) * this.speedScale + lift * 1.6 * Math.max(0, sw);
-    legR.knee.rotation.x = (0.15 + 0.75 * Math.max(0, Math.sin(ph - 2.0 + Math.PI))) * this.speedScale + lift * 1.6 * Math.max(0, -sw);
-    this.body.position.y = Math.abs(Math.cos(ph)) * 0.022 * this.speedScale - 0.01;
+    // feet
+    const moving = this.speedScale > 0.12;
+    if (this.hold && moving) {
+      // push off: the trailing foot swings first
+      this.hold = false;
+      this.gf = 0;
+      this._beginSwing(L);
+    }
+    if (!this.hold) {
+      this.gf += moving ? ds / L : dt * 1.6;
+      while (this.gf >= 1) {
+        this.gf -= 1;
+        const f = this.feet[this.sw];
+        f.p.copy(f.b);
+        this.sw = 1 - this.sw;
+        this.steps++;
+        if (!moving) {
+          this.hold = true;
+          this.gf = 0;
+          break;
+        }
+        this._beginSwing(L);
+      }
+    }
+    for (let i = 0; i < 2; i++) {
+      const f = this.feet[i];
+      if (this.hold || i !== this.sw) {
+        f.now.copy(f.p);
+        continue;
+      }
+      const t = this.gf;
+      const e = t * t * (3 - 2 * t);
+      const ha = f.a.dot(U);
+      const hb = f.b.dot(U);
+      // going up, the foot rises first; going down, it travels first
+      const tv = hb > ha + 0.02 ? 1 - (1 - t) * (1 - t) : hb < ha - 0.02 ? t * t : e;
+      f.now.lerpVectors(f.a, f.b, e);
+      f.now.addScaledVector(U, ha + (hb - ha) * tv + 0.07 * Math.sin(Math.PI * t) - f.now.dot(U));
+    }
+    this._solve();
+
+    const sw = Math.sin((this.steps + this.gf) * Math.PI) * (this.hold ? 0 : 1);
+    const amp = 0.5 * this.speedScale;
+    const { armL, armR } = this;
     this.torso.rotation.y = sw * 0.06;
     this.torso.rotation.x = 0.04 + 0.1 * this.slope;
     const prop = this.spec.prop;
@@ -308,6 +515,23 @@ export class Figure {
         armR.el.rotation.x = -0.25 - 0.2 * Math.max(0, -sw);
       }
     }
+  }
+
+  _beginSwing(L) {
+    // start with whichever foot is further behind
+    _b.set(0, 0, 1).applyQuaternion(this.qTarget);
+    const back0 = _a.subVectors(this.feet[0].p, this.root.position).dot(_b);
+    const back1 = _a.subVectors(this.feet[1].p, this.root.position).dot(_b);
+    if (this.gf === 0 && Math.abs(back0 - back1) > 0.02) this.sw = back0 < back1 ? 0 : 1;
+    const f = this.feet[this.sw];
+    f.a.copy(f.p);
+    // On the flat a foot lands half a step ahead of where the body will be by
+    // then. Going upstairs it lands most of a tread ahead, so the body rises
+    // over a bent knee; going down it lands under the body, and the knee
+    // bends behind.
+    const lead = this.rise > 0.3 ? 0.75 : this.rise < -0.3 ? 0.08 : 0.5;
+    this._footTarget(this.s + this.dir * L * (lead + 1 - this.gf), this.legs[this.sw].sx, f.b);
+    f.onStair = this.lastOnStair;
   }
 }
 
@@ -345,7 +569,7 @@ function mobius() {
 
 export const CURIO_NAMES = ['a stellated solid', 'a one-sided band', 'a knot with no end', 'a sphere that holds the room', 'three cubes in one', 'a twelve-faced die'];
 
-export function makeCurio(kind, material) {
+export function curioGeometry(kind) {
   let g;
   const merge = (list) => {
     const pos = [];
@@ -383,7 +607,11 @@ export function makeCurio(kind, material) {
   } else {
     g = new THREE.DodecahedronGeometry(0.27, 0).toNonIndexed();
   }
-  withFinish(g, FIN.CURIO);
+  return g;
+}
+
+export function makeCurio(kind, material) {
+  const g = withFinish(curioGeometry(kind), FIN.CURIO);
   const mesh = new THREE.Mesh(g, material);
   mesh.castShadow = true;
   return mesh;

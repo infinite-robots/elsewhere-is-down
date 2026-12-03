@@ -46,6 +46,25 @@ const ease = (t) => {
   return 0.45 * t + 0.55 * s;
 };
 
+// Height of the floor under point p for a walker whose up is axis `up`:
+// the highest collider top within `above` over p and `reach` under it.
+export function groundTop(world, p, up, reach = 1.2, above = 0.45) {
+  const a = (up + 1) % 3;
+  const b = (up + 2) % 3;
+  const bit = 1 << up;
+  const cols = world.colliders;
+  let best = -Infinity;
+  for (let i = 0; i < cols.length; i++) {
+    const c = cols[i];
+    if (!(c.mask & bit)) continue;
+    if (p[a] < c.min[a] - 0.02 || p[a] > c.max[a] + 0.02 || p[b] < c.min[b] - 0.02 || p[b] > c.max[b] + 0.02) continue;
+    const top = c.max[up];
+    if (top > p[up] + above || top < p[up] - reach) continue;
+    if (top > best) best = top;
+  }
+  return best;
+}
+
 export class Player {
   constructor(world) {
     this.world = world;
@@ -302,6 +321,21 @@ export class Player {
     let lost = this.airTime > 7;
     for (let i = 0; i < 3; i++) if (this.pos[i] < b.min[i] || this.pos[i] > b.max[i]) lost = true;
     if (lost) this.respawn();
+
+    // seamless rooms: stepping into a warp volume moves the walker to the
+    // matching point of an identical copy of the same place
+    const warps = this.world.warps;
+    for (let i = 0; i < warps.length; i++) {
+      const w = warps[i];
+      const p = this.pos;
+      if (p[0] < w.min[0] || p[0] >= w.max[0] || p[1] < w.min[1] || p[1] >= w.max[1] || p[2] < w.min[2] || p[2] >= w.max[2]) continue;
+      p[0] += w.delta[0];
+      p[1] += w.delta[1];
+      p[2] += w.delta[2];
+      this.safeTimer = 0;
+      this.events.push({ type: 'warp', name: w.name });
+      break;
+    }
 
     if (this.grounded && this.cool <= 0) this._checkSeams(wish);
   }

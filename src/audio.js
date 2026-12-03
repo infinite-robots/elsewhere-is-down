@@ -16,14 +16,15 @@ export class Sound {
     this.phase = 0;
   }
 
-  start() {
+  // `given` lets a test render the same sound graph offline.
+  start(given) {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') this.ctx.resume();
       return;
     }
     const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    const ctx = (this.ctx = new AC());
+    if (!AC && !given) return;
+    const ctx = (this.ctx = given || new AC());
     const master = (this.master = ctx.createGain());
     master.gain.value = 0;
     master.gain.linearRampToValueAtTime(0.9, ctx.currentTime + 2.5);
@@ -106,6 +107,34 @@ export class Sound {
     this.noise = ctx.createBuffer(1, ctx.sampleRate * 0.4, ctx.sampleRate);
     const nd = this.noise.getChannelData(0);
     for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+
+    // falling water: hiss with a low body, silent until something is near it
+    const wlen = ctx.sampleRate * 2.5;
+    const wbuf = ctx.createBuffer(1, wlen, ctx.sampleRate);
+    const wd = wbuf.getChannelData(0);
+    for (let i = 0; i < wlen; i++) wd[i] = Math.random() * 2 - 1;
+    const water = ctx.createBufferSource();
+    water.buffer = wbuf;
+    water.loop = true;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 420;
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 3600;
+    const rumble = ctx.createBiquadFilter();
+    rumble.type = 'bandpass';
+    rumble.frequency.value = 170;
+    rumble.Q.value = 0.8;
+    const rg = ctx.createGain();
+    rg.gain.value = 1.6;
+    this.fallG = ctx.createGain();
+    this.fallG.gain.value = 0;
+    water.connect(hp).connect(lp).connect(this.fallG);
+    water.connect(rumble).connect(rg).connect(this.fallG);
+    this.fallG.connect(master);
+    this.fallG.connect(wet);
+    water.start();
   }
 
   setMuted(m) {
@@ -119,9 +148,10 @@ export class Sound {
     else this.ctx.resume();
   }
 
-  update(dt, outdoors) {
+  update(dt, outdoors, fall = 0) {
     if (!this.ctx) return;
     const ctx = this.ctx;
+    this.fallG.gain.setTargetAtTime(0.42 * fall, ctx.currentTime, 0.25);
     this.phase = (this.phase + dt / 46) % this.N;
     const target = KEYS[this.key];
     this.root += (target - this.root) * (1 - Math.exp(-dt * 1.2));
@@ -233,6 +263,69 @@ export class Sound {
       o.start(when);
       o.stop(when + decay + 0.1);
     }
+  }
+
+  // a locked door, tried
+  knock() {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    for (const [dt, v] of [
+      [0, 0.5],
+      [0.17, 0.36],
+      [0.31, 0.2],
+    ]) {
+      const o = ctx.createOscillator();
+      o.frequency.setValueAtTime(96, t + dt);
+      o.frequency.exponentialRampToValueAtTime(44, t + dt + 0.11);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(v, t + dt);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + dt + 0.16);
+      o.connect(g).connect(this.dry);
+      o.start(t + dt);
+      o.stop(t + dt + 0.18);
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = 1700;
+      f.Q.value = 3;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(v * 0.25, t + dt);
+      ng.gain.exponentialRampToValueAtTime(0.0008, t + dt + 0.05);
+      src.connect(f).connect(ng).connect(this.dry);
+      src.start(t + dt, 0, 0.08);
+    }
+  }
+
+  // two heavy leaves swinging open
+  creak(dur) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(58, t);
+    o.frequency.linearRampToValueAtTime(96, t + dur * 0.6);
+    o.frequency.linearRampToValueAtTime(70, t + dur);
+    const wob = ctx.createOscillator();
+    wob.frequency.value = 9;
+    const wg = ctx.createGain();
+    wg.gain.value = 7;
+    wob.connect(wg).connect(o.frequency);
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 520;
+    f.Q.value = 4;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.16, t + 0.2);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(f).connect(g).connect(this.dry);
+    o.start(t);
+    wob.start(t);
+    o.stop(t + dur + 0.05);
+    wob.stop(t + dur + 0.05);
   }
 
   chime(n) {
