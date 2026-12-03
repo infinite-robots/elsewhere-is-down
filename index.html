@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+    <title>Elsewhere Is Down</title>
+    <meta name="description" content="A walk through an impossible stairwell with three gravities, after M. C. Escher's Relativity (1953)." />
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+    <script type="importmap">
+      { "imports": { "three": "./vendor/three.module.min.js" } }
+    </script>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+
+    <div id="hud" class="hidden">
+      <div id="compass" title="Which floor is down">
+        <svg viewBox="-52 -58 104 112" width="74" height="80" aria-hidden="true">
+          <g fill="none" stroke="#1b1a18" stroke-width="1.6" stroke-linejoin="round">
+            <polygon id="rh-y" points="0,0 43.3,25 0,50 -43.3,25" />
+            <polygon id="rh-x" points="0,0 -43.3,25 -43.3,-25 0,-50" />
+            <polygon id="rh-z" points="0,0 0,-50 43.3,-25 43.3,25" />
+          </g>
+          <circle id="rh-dot" r="3.2" fill="#efe8d9" stroke="#1b1a18" stroke-width="1.2" />
+        </svg>
+      </div>
+      <div id="tally">
+        <div id="towers" title="Belvederes reached"><span></span><span></span><span></span></div>
+        <div id="curios"></div>
+      </div>
+      <div id="caption"></div>
+    </div>
+
+    <div id="title" class="overlay">
+      <div class="plate">
+        <p class="kicker">a walk through three gravities</p>
+        <h1>Elsewhere<br />Is Down</h1>
+        <p class="after">after M.&nbsp;C.&nbsp;Escher, <em>Relativity</em>, lithograph, 1953</p>
+        <button id="enter" type="button">Step inside</button>
+        <ul class="keys">
+          <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</li>
+          <li><span class="mouse"></span> look</li>
+          <li><kbd>Shift</kbd> hurry</li>
+          <li><kbd>V</kbd> step back from the print</li>
+          <li><kbd>M</kbd> sound</li>
+        </ul>
+        <p class="hint">Follow a carpet into a wall, and the wall will take you.</p>
+      </div>
+    </div>
+
+    <div id="pause" class="overlay hidden">
+      <div class="plate small">
+        <h2>Paused</h2>
+        <p id="pause-stats"></p>
+        <button id="resume" type="button">Walk on</button>
+        <ul class="keys">
+          <li><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk</li>
+          <li><span class="mouse"></span> look</li>
+          <li><kbd>Shift</kbd> hurry</li>
+          <li><kbd>V</kbd> step back</li>
+          <li><kbd>M</kbd> sound</li>
+          <li><kbd>R</kbd> return to start</li>
+        </ul>
+      </div>
+    </div>
+
+    <div id="finale" class="overlay clear hidden">
+      <div class="plate small low">
+        <p class="kicker">three floors · three downs · one house</p>
+        <h2>You have stood everywhere.</h2>
+        <p id="finale-stats"></p>
+        <button id="wander" type="button">Keep wandering</button>
+      </div>
+    </div>
+
+    <div id="touch" class="hidden">
+      <div id="stick"><div id="nub"></div></div>
+      <button id="t-view" type="button">view</button>
+    </div>
+
+    <div id="fail" class="overlay hidden">
+      <div class="plate small"><h2>This needs WebGL 2</h2><p>Your browser could not start a WebGL 2 context.</p></div>
+    </div>
+
+    <script type="module" src="src/main.js"></script>
+  </body>
+</html>
