@@ -161,7 +161,7 @@ Files that exist for the repository rather than the game:
 
 ```
 vercel.json             Vercel project settings (static site, no install, no build)
-.vercelignore           keeps scripts/ out of the deployed site
+.vercelignore           keeps scripts/ and .github/ out of the deployed site
 package.json            npm scripts; the only package is a dev dependency of the smoke check
 scripts/dev-server.mjs  `npm run dev`: static server with a stand-in for the analytics script
 scripts/smoke.mjs       `npm test`: loads the site in headless Chrome and walks a few steps
