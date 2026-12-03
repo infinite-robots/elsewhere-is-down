@@ -10,6 +10,11 @@
     <script type="importmap">
       { "imports": { "three": "./vendor/three.module.min.js" } }
     </script>
+    <!-- Vercel Web Analytics. Not part of the game: keep this block when index.html is replaced. -->
+    <script>
+      window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+    </script>
+    <script defer src="/_vercel/insights/script.js"></script>
   </head>
   <body>
     <canvas id="view"></canvas>

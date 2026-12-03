@@ -6,16 +6,19 @@ their own "down". It is an original building in the spirit of the print, not a c
 
 ## Run it
 
-It is plain static files (no build step, no network access, no secrets). ES modules need
-to be served over http, so from this folder:
+It is plain static files (no build step, no secrets, and no network access apart from
+the visitor counter described under [Deploying](#deploying)). ES modules need to be
+served over http, so from this folder:
 
 ```sh
-python3 -m http.server 8000
+npm run dev
 # then open http://localhost:8000/
 ```
 
-Any static file server works (`npx serve`, nginx, GitHub Pages, ...). Needs a browser
-with WebGL 2.
+That needs Node (tested on 22) and nothing installed. Any other static file server works
+too (`python3 -m http.server 8000`, `npx serve`, nginx, ...); with those the browser
+console shows one harmless 404 for `/_vercel/insights/script.js`, which only exists on
+Vercel. Needs a browser with WebGL 2.
 
 ## Controls
 
@@ -88,3 +91,40 @@ vendor/                 three.js r170 (MIT), the only dependency
 ```
 
 There is no build output because there is no build: the folder is the deployable site.
+
+## Deploying
+
+The site is set up for [Vercel](https://vercel.com)'s Git integration. Import the
+repository as a new Vercel project and accept the defaults: `vercel.json` already sets
+the framework preset to "Other", skips the install and build steps, and serves the
+repository root. After that, every push to `main` deploys to production and every pull
+request gets a preview deployment.
+
+Files that exist for the repository rather than the game:
+
+```
+vercel.json             Vercel project settings (static site, no install, no build)
+.vercelignore           keeps scripts/ out of the deployed site
+package.json            npm scripts; the only package is a dev dependency of the smoke check
+scripts/dev-server.mjs  `npm run dev`: static server with a stand-in for the analytics script
+scripts/smoke.mjs       `npm test`: loads the site in headless Chrome and walks a few steps
+.github/workflows/      runs the smoke check on pushes to main and on pull requests
+```
+
+### Visitor counts
+
+`index.html` loads [Vercel Web Analytics](https://vercel.com/docs/analytics) with a
+script tag (no package needed for plain HTML). It counts page views only once Web
+Analytics is enabled for the project in the Vercel dashboard and the site has been
+deployed again; until then the script request is a 404 and nothing is recorded.
+
+### Smoke check
+
+```sh
+npm install
+npm test
+```
+
+This needs Google Chrome installed (set `CHROME_PATH` if it is not in the usual place).
+It fails on any console error, uncaught exception or failed request, if the walker does
+not move when `W` is held, or if the analytics tag is missing from `index.html`.

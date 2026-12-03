@@ -1,0 +1,13 @@
+{
+  "name": "elsewhere-is-down",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A first-person walk through an impossible stairwell with three gravities, after M. C. Escher's Relativity.",
+  "scripts": {
+    "dev": "node scripts/dev-server.mjs",
+    "test": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2"
+  }
+}
